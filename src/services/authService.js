@@ -1,7 +1,6 @@
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
 const pool = require('../config/database');
-const { env } = require('../config/env');
+const { signAccessToken } = require('../utils/accessToken');
 const users = require('../repositories/userRepository');
 const tokens = require('../repositories/tokenRepository');
 const emailService = require('./emailService');
@@ -63,8 +62,8 @@ async function login({ email, password }) {
   if (!user || user.status !== 'ACTIVE' || !(await bcrypt.compare(password, user.password_hash))) {
     throw new ApiError(401, 'Invalid email or password, or account is not active');
   }
-  // No expiresIn by design: access tokens remain valid while their signature is valid.
-  const accessToken = jwt.sign({ userId: user.id, role: user.role }, env.jwtSecret);
+  // Expires after env.jwtExpiresIn; authenticated requests renew it (utils/accessToken).
+  const accessToken = signAccessToken({ userId: user.id, role: user.role });
   return { accessToken, user: { id: user.id, name: user.name, email: user.email, role: user.role } };
 }
 

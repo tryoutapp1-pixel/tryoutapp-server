@@ -6,6 +6,13 @@ Apply `database/migrations/005_material_type.sql` once. It adds the required `ma
 
 In Midtrans Dashboard, set the notification URL to `POST https://<api-host>/api/payments/midtrans/notification`. Webhooks do not use user JWT. The backend validates SHA-512 signature and gross amount against the local transaction snapshot. Settlement or capture with fraud status `accept` activates Premium atomically. Repeated success notifications do not extend subscription twice. Renewal extends from the current expiry date.
 
+## Access token lifetime
+
+- `POST /api/auth/login` returns a JWT that expires after `JWT_EXPIRES_IN` (default `7d`). An expired token gets `401 Authentication token has expired`.
+- Sliding renewal: when less than half of a token's lifetime is left, any authenticated response carries a fresh token in the `X-Renewed-Token` header (exposed through CORS). Clients replace the stored token with it, so an active session does not expire; a session idle for the whole lifetime does.
+- Tokens issued before expiry existed have no `exp`. They still work and are renewed into an expiring token on their next request.
+- Suspension still applies immediately through the account status check, regardless of token lifetime.
+
 ## Access rules
 
 - List endpoints for materials, Latihan, and Try Out return every released item, FREE and PREMIUM, to every user. The client shows a Premium prompt for locked items.
