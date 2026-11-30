@@ -24,13 +24,13 @@ All `/api/users` endpoints require a Bearer JWT. List endpoints accept `page` an
 | POST | `/api/users/premium/payment` | Create/resume Snap payment | BELUM | SUDAH
 | GET | `/api/users/transactions` | Own transaction history |
 | GET | `/api/users/materials` and `/api/users/materials/:id` | All released materials (with `type`); detail enforces Premium |
-| GET | `/api/users/latihan` and `/api/users/latihan/:assessmentId` | All released latihan; detail enforces Premium |
+| GET | `/api/users/latihan` and `/api/users/latihan/:assessmentId` | All released latihan; detail enforces Premium. Each list item has `avg_rating` (1 decimal, null without feedback) and `feedback_count` |
 | POST | `/api/users/latihan/:assessmentId/attempts` | Start/resume latihan |
-| GET | `/api/users/tryout` and `/api/users/tryout/:assessmentId` | All released tryout; detail enforces Premium |
+| GET | `/api/users/tryout` and `/api/users/tryout/:assessmentId` | All released tryout; detail enforces Premium. Each list item has `avg_rating` and `feedback_count` |
 | POST | `/api/users/tryout/:assessmentId/attempts` | Start/resume timed tryout | BELUM | SUDAH
 | GET | `/api/users/latihan/:assessmentId/attempts` and `/api/users/tryout/:assessmentId/attempts` | Own finalized attempts of one assessment, newest first |
 | GET | `/api/users/attempts/:attemptId` | Questions, options, answers and server timer |
-| POST | `/api/users/attempts/:attemptId/answers` | Save selected `question_id` and `selected_option_id` immediately |
+| POST | `/api/users/attempts/:attemptId/answers` | Save selected `question_id` and `selected_option_id` immediately; `selected_option_id: null` clears the answer (unselect) |
 | POST | `/api/users/attempts/:attemptId/submit` | Finalize score; unanswered questions are allowed |
 | GET | `/api/users/latihan/attempts/:attemptId/result` and `/api/users/tryout/attempts/:attemptId/result` | Own result |
 | GET | `/api/users/latihan/:assessmentId/explanations` and `/api/users/tryout/:assessmentId/explanations` | Review after a finalized attempt; optional `?attempt_id=` | BELUM, TRYOUT JANGGAL | SUDAH

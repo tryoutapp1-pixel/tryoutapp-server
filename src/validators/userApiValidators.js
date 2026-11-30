@@ -17,7 +17,9 @@ const explanations = [
 const answer = [
   idParam('attemptId'),
   body('question_id').isInt({ min: 1 }).toInt(),
-  body('selected_option_id').isInt({ min: 1 }).toInt()
+  // The key is required; an explicit null clears the answer (unselect).
+  body('selected_option_id').exists().withMessage('selected_option_id is required; send null to clear the answer'),
+  body('selected_option_id').optional({ values: 'null' }).isInt({ min: 1 }).toInt()
 ];
 const feedback = [
   idParam('assessmentId'),

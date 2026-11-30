@@ -387,21 +387,36 @@ async function materialDetail(userId, id) {
  * Lists every released assessment of `type`, FREE and PREMIUM, for every user.
  * assessmentDetail and startAttempt enforce Premium access.
  *
+ * Each item carries its feedback summary: `avg_rating` (rounded to one decimal,
+ * null when there is no feedback yet) and `feedback_count`. The feedback
+ * aggregate is a pre-grouped derived table so the questions join does not
+ * multiply feedback rows.
+ *
  * @param {AssessmentType} type
  * @param {{ page?: number, limit?: number }} query
  */
 async function assessmentList(type, query) {
   const { page, limit, offset } = toPageArgs(query);
-  const [items] = await pool.execute(
-    `SELECT a.id, a.title, a.description, a.type, a.access_type, a.duration_minutes, COUNT(q.id) AS question_count
+  const [rows] = await pool.execute(
+    `SELECT a.id, a.title, a.description, a.type, a.access_type, a.duration_minutes, COUNT(q.id) AS question_count,
+       fb.avg_rating, COALESCE(fb.feedback_count, 0) AS feedback_count
      FROM assessments a
      LEFT JOIN question_packages qp ON qp.assessment_id = a.id
      LEFT JOIN questions q ON q.question_package_id = qp.id
+     LEFT JOIN (
+       SELECT assessment_id, ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS feedback_count
+       FROM feedbacks GROUP BY assessment_id
+     ) fb ON fb.assessment_id = a.id
      WHERE a.type = ? AND a.is_released = 1
-     GROUP BY a.id
+     GROUP BY a.id, fb.avg_rating, fb.feedback_count
      ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?`,
     [type, limit, offset]
   );
+  const items = rows.map((row) => ({
+    ...row,
+    avg_rating: row.avg_rating === null ? null : Number(row.avg_rating),
+    feedback_count: Number(row.feedback_count)
+  }));
   const [[{ total }]] = await pool.execute(
     'SELECT COUNT(*) AS total FROM assessments a WHERE a.type = ? AND a.is_released = 1',
     [type]
@@ -579,12 +594,15 @@ async function getAttempt(userId, id) {
 }
 
 /**
- * Upserts one answer. Try Out answers are rejected after the server deadline.
+ * Upserts one answer. A null `optionId` clears the answer (unselect); the row
+ * stays with selected_option_id = NULL, which scoring and answered counts
+ * already treat as unanswered. Try Out answers are rejected after the server
+ * deadline.
  *
  * @param {number} userId
  * @param {number} attemptId
  * @param {number} questionId
- * @param {number} optionId
+ * @param {number|null} optionId
  */
 async function saveAnswer(userId, attemptId, questionId, optionId) {
   return withTransaction(async (connection) => {
@@ -599,6 +617,21 @@ async function saveAnswer(userId, attemptId, questionId, optionId) {
       [questionId, attempt.question_package_id]
     );
     if (!question) throw new ApiError(400, 'Question does not belong to this assessment');
+
+    if (optionId === null || optionId === undefined) {
+      await connection.execute(
+        `INSERT INTO attempt_answers (attempt_id, question_id, selected_option_id, answered_at)
+         VALUES (?, ?, NULL, NULL)
+         ON DUPLICATE KEY UPDATE selected_option_id = NULL, answered_at = NULL`,
+        [attemptId, questionId]
+      );
+      return {
+        attempt_id: Number(attemptId),
+        question_id: Number(questionId),
+        selected_option_id: null,
+        answered: false
+      };
+    }
 
     const [[option]] = await connection.execute(
       'SELECT id FROM answer_options WHERE id = ? AND question_id = ?',
