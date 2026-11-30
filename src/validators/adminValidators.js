@@ -29,6 +29,17 @@ const pagination = [
   query('limit').optional().isInt({ min: 1, max: 100 }).toInt()
 ];
 
+const RELEASE_STATUSES = ['RELEASED', 'UNRELEASED'];
+const MAX_SEARCH_LENGTH = 100;
+
+/** @param {string[]} keys - Sortable columns accepted by the list endpoint */
+const sorting = (keys) => [
+  query('sort_by').optional().isIn(keys).withMessage(`sort_by must be one of: ${keys.join(', ')}`),
+  query('sort_dir').optional().isIn(['asc', 'desc']).withMessage('sort_dir must be asc or desc')
+];
+const titleSearch = query('q').optional().isString().isLength({ max: MAX_SEARCH_LENGTH })
+  .withMessage(`q must be at most ${MAX_SEARCH_LENGTH} characters`);
+
 const ASSESSMENT_FIELDS = ['title', 'description', 'type', 'access_type', 'duration_minutes', 'passing_score_twk', 'passing_score_tiu', 'passing_score_tkp'];
 const assessmentCreate = [
   body('title').isString().trim().notEmpty().isLength({ max: 255 }),
@@ -53,11 +64,25 @@ const assessmentUpdate = [
   body().custom(hasAnyField(ASSESSMENT_FIELDS)).withMessage('At least one editable field is required')
 ];
 const assessmentId = [idParam()];
-const assessmentList = pagination;
+const assessmentList = [
+  ...pagination,
+  query('type').optional().isIn(ASSESSMENT_TYPES),
+  query('access_type').optional().isIn(ACCESS_TYPES),
+  query('status').optional().isIn(RELEASE_STATUSES),
+  titleSearch,
+  ...sorting(['title', 'question_count', 'created_at'])
+];
 const userList = pagination;
 const contentId = [idParam()];
 
-const materialList = pagination;
+const materialList = [
+  ...pagination,
+  query('type').optional().isIn(QUESTION_TYPES),
+  query('access_type').optional().isIn(ACCESS_TYPES),
+  query('status').optional().isIn(RELEASE_STATUSES),
+  titleSearch,
+  ...sorting(['title', 'type', 'access_type', 'status', 'created_at'])
+];
 const materialCreate = [
   body('title').isString().trim().notEmpty().isLength({ max: 255 }),
   optionalText('description'),
@@ -79,7 +104,8 @@ const feedbackList = [
   query('assessment_id').optional().isInt({ min: 1, max: MAX_SAFE_ID }).toInt(),
   query('assessment_type').optional().isIn(ASSESSMENT_TYPES),
   query('rating').optional().isInt({ min: 1, max: 5 }).toInt(),
-  query('difficulty').optional().isIn(['EASY', 'MEDIUM', 'HARD'])
+  query('difficulty').optional().isIn(['EASY', 'MEDIUM', 'HARD']),
+  ...sorting(['created_at', 'rating', 'difficulty'])
 ];
 
 const questionPackageCreate = [

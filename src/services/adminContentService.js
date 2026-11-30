@@ -2,6 +2,7 @@ const pool = require('../config/database');
 const storage = require('./fileStorageService');
 const ApiError = require('../utils/ApiError');
 const { toPageArgs, toPageResult } = require('../utils/pagination');
+const { buildOrderBy, toLikePattern, toWhere } = require('../utils/listQuery');
 const { withTransaction } = require('../utils/transaction');
 
 const SIGNED_URL_TTL_SECONDS = 60;
@@ -11,6 +12,7 @@ const USER_COLUMNS = `u.id, u.name, u.email, u.role, u.status, u.email_verified_
   s.status AS subscription_status, s.started_at AS subscription_started_at, s.expired_at AS subscription_expired_at`;
 
 /** @typedef {{ page?: number, limit?: number }} PageQuery */
+/** @typedef {{ sort_by?: string, sort_dir?: 'asc'|'desc' }} ListSort */
 
 /**
  * Logs a failed R2 cleanup without masking the original error.
@@ -172,14 +174,50 @@ async function deleteImage(id) {
 // Materials
 // ---------------------------------------------------------------------------
 
-/** @param {PageQuery} query */
+/** Public sort key -> SQL expression. Section types sort in exam order, not alphabetically. */
+const MATERIAL_SORT_COLUMNS = {
+  title: 'm.title',
+  type: "FIELD(m.type, 'TWK', 'TIU', 'TKP')",
+  access_type: "FIELD(m.access_type, 'FREE', 'PREMIUM')",
+  status: 'm.is_released',
+  created_at: 'm.created_at'
+};
+
+/**
+ * Lists materials, newest first unless `sort_by`/`sort_dir` say otherwise.
+ * `pagination.total` counts only the rows that match the filters.
+ *
+ * @param {PageQuery & ListSort & { type?: 'TWK'|'TIU'|'TKP', access_type?: 'FREE'|'PREMIUM', status?: 'RELEASED'|'UNRELEASED', q?: string }} query
+ */
 async function listMaterials(query) {
   const { page, limit, offset } = toPageArgs(query);
+  const conditions = [];
+  const params = [];
+  if (query.type) {
+    conditions.push('m.type = ?');
+    params.push(query.type);
+  }
+  if (query.access_type) {
+    conditions.push('m.access_type = ?');
+    params.push(query.access_type);
+  }
+  if (query.status === 'RELEASED' || query.status === 'UNRELEASED') {
+    conditions.push('m.is_released = ?');
+    params.push(query.status === 'RELEASED' ? 1 : 0);
+  }
+  const search = toLikePattern(query.q);
+  if (search) {
+    conditions.push('m.title LIKE ?');
+    params.push(search);
+  }
+  const where = toWhere(conditions);
+  const orderBy = buildOrderBy(query, MATERIAL_SORT_COLUMNS, { by: 'created_at', dir: 'desc', tiebreaker: 'm.id' });
+
   const [items] = await pool.execute(
-    `SELECT ${MATERIAL_COLUMNS} FROM materials m ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?`,
-    [limit, offset]
+    `SELECT ${MATERIAL_COLUMNS} FROM materials m ${where} ${orderBy} LIMIT ? OFFSET ?`,
+    [...params, limit, offset]
   );
-  const [[{ total }]] = await pool.execute('SELECT COUNT(*) AS total FROM materials');
+  const [[{ total }]] = await pool.execute(`SELECT COUNT(*) AS total FROM materials m ${where}`, params);
   return toPageResult(items, page, limit, total);
 }
 
@@ -309,11 +347,19 @@ async function setMaterialReleased(id, released) {
 // Feedback
 // ---------------------------------------------------------------------------
 
+/** Public sort key -> SQL expression. Difficulty sorts EASY < MEDIUM < HARD. */
+const FEEDBACK_SORT_COLUMNS = {
+  created_at: 'f.created_at',
+  rating: 'f.rating',
+  difficulty: "FIELD(f.difficulty, 'EASY', 'MEDIUM', 'HARD')"
+};
+
 /**
- * Lists user feedback, newest first, with optional filters. `summary` covers
- * every row that matches the filters, not just the current page.
+ * Lists user feedback with optional filters, newest first unless
+ * `sort_by`/`sort_dir` say otherwise. `summary` covers every row that matches
+ * the filters, not just the current page.
  *
- * @param {PageQuery & { assessment_id?: number, assessment_type?: 'LATIHAN'|'TRYOUT', rating?: number, difficulty?: 'EASY'|'MEDIUM'|'HARD' }} query
+ * @param {PageQuery & ListSort & { assessment_id?: number, assessment_type?: 'LATIHAN'|'TRYOUT', rating?: number, difficulty?: 'EASY'|'MEDIUM'|'HARD' }} query
  */
 async function listFeedback(query) {
   const { page, limit, offset } = toPageArgs(query);
@@ -335,7 +381,8 @@ async function listFeedback(query) {
     conditions.push('f.difficulty = ?');
     params.push(query.difficulty);
   }
-  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const where = toWhere(conditions);
+  const orderBy = buildOrderBy(query, FEEDBACK_SORT_COLUMNS, { by: 'created_at', dir: 'desc', tiebreaker: 'f.id' });
   const from = 'FROM feedbacks f JOIN assessments a ON a.id = f.assessment_id JOIN users u ON u.id = f.user_id';
 
   const [items] = await pool.execute(
@@ -343,7 +390,7 @@ async function listFeedback(query) {
        a.id AS assessment_id, a.title AS assessment_title, a.type AS assessment_type,
        u.id AS user_id, u.name AS user_name, u.email AS user_email
      ${from} ${where}
-     ORDER BY f.created_at DESC, f.id DESC LIMIT ? OFFSET ?`,
+     ${orderBy} LIMIT ? OFFSET ?`,
     [...params, limit, offset]
   );
   const [[summary]] = await pool.execute(`SELECT COUNT(*) AS total, AVG(f.rating) AS average_rating ${from} ${where}`, params);

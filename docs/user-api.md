@@ -49,9 +49,13 @@ Admin endpoints added for these notes (Bearer JWT with role ADMIN):
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| GET | `/api/admin/feedback` | Feedback list, newest first. Filters: `assessment_id`, `assessment_type` (`LATIHAN`/`TRYOUT`), `rating` (1-5), `difficulty`. Returns `items`, `pagination`, and `summary { total, average_rating }` |
+| GET | `/api/admin/feedback` | Feedback list, newest first. Filters: `assessment_id`, `assessment_type` (`LATIHAN`/`TRYOUT`), `rating` (1-5), `difficulty`. Sort: `sort_by` = `created_at`/`rating`/`difficulty` (EASY < MEDIUM < HARD). Returns `items`, `pagination`, and `summary { total, average_rating }` |
+| GET | `/api/admin/materials` | Material list, newest first. Filters: `type` (`TWK`/`TIU`/`TKP`), `access_type` (`FREE`/`PREMIUM`), `status` (`RELEASED`/`UNRELEASED`), `q` (title contains, max 100 chars). Sort: `sort_by` = `title`/`type`/`access_type`/`status`/`created_at` |
+| GET | `/api/admin/assessments` | Assessment list, newest first. Filters: `type` (`LATIHAN`/`TRYOUT`), `access_type`, `status` (`RELEASED`/`UNRELEASED`), `q` (title contains, max 100 chars). Sort: `sort_by` = `title`/`question_count`/`created_at` |
 | POST | `/api/admin/materials` | Multipart upload; `type` (`TWK`/`TIU`/`TKP`) is now required |
 | PATCH | `/api/admin/materials/:id` | Update `title`, `description`, `type`, `access_type` |
+
+All three list endpoints accept `sort_dir` = `asc`/`desc` (default `desc`) and the usual `page`/`limit`. Every parameter is optional; unknown `sort_by`, `sort_dir`, or filter values return 400. `pagination.total` counts only rows that match the filters.
 
 ## Explanations response
 
