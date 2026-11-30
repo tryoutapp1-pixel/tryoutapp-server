@@ -1,4 +1,5 @@
 const { body, param, query } = require('express-validator');
+const { parseYoutube } = require('../utils/youtube');
 
 const MAX_SAFE_ID = Number.MAX_SAFE_INTEGER;
 const MAX_SCORE = 99999999.99;
@@ -83,11 +84,24 @@ const materialList = [
   titleSearch,
   ...sorting(['title', 'type', 'access_type', 'status', 'created_at'])
 ];
+/**
+ * Optional YouTube link. An empty string or null clears it; any other value
+ * must be a YouTube video link and is rewritten to the canonical watch URL.
+ * @param {string} field
+ */
+const optionalYoutubeUrl = (field) => body(field)
+  .optional({ nullable: true })
+  .isString().withMessage(`${field} must be a string`).bail()
+  .custom((value) => value.trim() === '' || parseYoutube(value) !== null)
+  .withMessage(`${field} must be a valid YouTube video link`).bail()
+  .customSanitizer((value) => (value.trim() === '' ? null : parseYoutube(value).url));
+
 const materialCreate = [
   body('title').isString().trim().notEmpty().isLength({ max: 255 }),
   optionalText('description'),
   body('type').isIn(QUESTION_TYPES).withMessage('type must be TWK, TIU, or TKP'),
-  body('access_type').optional().isIn(ACCESS_TYPES)
+  body('access_type').optional().isIn(ACCESS_TYPES),
+  optionalYoutubeUrl('video_url')
 ];
 const materialUpdate = [
   idParam(),
@@ -95,7 +109,8 @@ const materialUpdate = [
   optionalText('description'),
   body('type').optional().isIn(QUESTION_TYPES).withMessage('type must be TWK, TIU, or TKP'),
   body('access_type').optional().isIn(ACCESS_TYPES),
-  body().custom(hasAnyField(['title', 'description', 'type', 'access_type'])).withMessage('At least one editable field is required')
+  optionalYoutubeUrl('video_url'),
+  body().custom(hasAnyField(['title', 'description', 'type', 'access_type', 'video_url'])).withMessage('At least one editable field is required')
 ];
 const materialRelease = [idParam()];
 

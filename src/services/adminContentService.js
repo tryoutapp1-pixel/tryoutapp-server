@@ -4,9 +4,12 @@ const ApiError = require('../utils/ApiError');
 const { toPageArgs, toPageResult } = require('../utils/pagination');
 const { buildOrderBy, toLikePattern, toWhere } = require('../utils/listQuery');
 const { withTransaction } = require('../utils/transaction');
+const { toVideo } = require('../utils/youtube');
 
 const SIGNED_URL_TTL_SECONDS = 60;
-const MATERIAL_EDITABLE_FIELDS = ['title', 'description', 'type', 'access_type'];
+/** video_url arrives already normalized by the validator (canonical URL or null). */
+const MATERIAL_EDITABLE_FIELDS = ['title', 'description', 'type', 'access_type', 'video_url'];
+const MATERIAL_CONTENT_REQUIRED = 'A material needs a PDF file, a YouTube link, or both';
 const MATERIAL_COLUMNS = 'm.id, m.title, m.description, m.type, m.access_type, m.is_released, m.created_at, m.updated_at';
 const USER_COLUMNS = `u.id, u.name, u.email, u.role, u.status, u.email_verified_at, u.created_at, u.updated_at,
   s.status AS subscription_status, s.started_at AS subscription_started_at, s.expired_at AS subscription_expired_at`;
@@ -221,28 +224,34 @@ async function listMaterials(query) {
   return toPageResult(items, page, limit, total);
 }
 
-/** @param {Record<string, any>} row - materials row joined with its attachment */
+/**
+ * Detail shape: `file` is null for a video-only material, `video` is null when
+ * no YouTube link is set.
+ *
+ * @param {Record<string, any>} row - materials row left-joined with its attachment
+ */
 async function materialView(row) {
-  const { attachment_id, original_name, mime_type, file_size, file_created_at, object_key, ...material } = row;
+  const { attachment_id, original_name, mime_type, file_size, file_created_at, object_key, video_url, ...material } = row;
   return {
     ...material,
-    file: {
+    file: attachment_id ? {
       id: attachment_id,
       original_filename: original_name,
       mime_type,
       size: file_size,
       created_at: file_created_at,
       url: object_key ? await storage.getSignedUrl(object_key, SIGNED_URL_TTL_SECONDS) : null
-    }
+    } : null,
+    video: toVideo(video_url)
   };
 }
 
 /** @param {number} id */
 async function getMaterial(id) {
   const [[row]] = await pool.execute(
-    `SELECT ${MATERIAL_COLUMNS},
+    `SELECT ${MATERIAL_COLUMNS}, m.video_url,
        a.id AS attachment_id, a.original_name, a.mime_type, a.file_size, a.object_key, a.created_at AS file_created_at
-     FROM materials m JOIN attachments a ON a.id = m.attachment_id
+     FROM materials m LEFT JOIN attachments a ON a.id = m.attachment_id
      WHERE m.id = ?`,
     [id]
   );
@@ -251,37 +260,51 @@ async function getMaterial(id) {
 }
 
 /**
- * @param {{ title: string, description?: string|null, type: 'TWK'|'TIU'|'TKP', access_type?: 'FREE'|'PREMIUM' }} data
- * @param {Express.Multer.File} file - PDF upload
+ * Creates a material from a PDF, a YouTube link, or both.
+ *
+ * @param {{ title: string, description?: string|null, type: 'TWK'|'TIU'|'TKP', access_type?: 'FREE'|'PREMIUM', video_url?: string|null }} data
+ * @param {Express.Multer.File} [file] - Optional PDF upload
  */
 async function createMaterial(data, file) {
-  const attachment = await createAttachment(file, 'material');
+  const videoUrl = data.video_url ?? null;
+  if (!file && !videoUrl) throw new ApiError(400, MATERIAL_CONTENT_REQUIRED);
+
+  const attachment = file ? await createAttachment(file, 'material') : null;
   try {
     const [result] = await pool.execute(
-      'INSERT INTO materials (title, description, type, access_type, attachment_id) VALUES (?, ?, ?, ?, ?)',
-      [data.title, data.description ?? null, data.type, data.access_type || 'FREE', attachment.id]
+      'INSERT INTO materials (title, description, type, access_type, attachment_id, video_url) VALUES (?, ?, ?, ?, ?, ?)',
+      [data.title, data.description ?? null, data.type, data.access_type || 'FREE', attachment ? attachment.id : null, videoUrl]
     );
     return getMaterial(result.insertId);
   } catch (error) {
-    try {
-      await storage.remove(attachment.object_key, 'material');
-    } catch (cleanupError) {
-      logCleanupFailure(attachment.object_key, 'material insert failure', cleanupError);
+    if (attachment) {
+      try {
+        await storage.remove(attachment.object_key, 'material');
+      } catch (cleanupError) {
+        logCleanupFailure(attachment.object_key, 'material insert failure', cleanupError);
+      }
+      await pool.execute('DELETE FROM attachments WHERE id = ?', [attachment.id]);
     }
-    await pool.execute('DELETE FROM attachments WHERE id = ?', [attachment.id]);
     throw error;
   }
 }
 
 /**
- * Updates material metadata. The file itself cannot be replaced here.
+ * Updates material metadata and the YouTube link. The file itself cannot be
+ * replaced here. Clearing the link is refused when the material has no PDF.
  *
  * @param {number} id
- * @param {Partial<{ title: string, description: string|null, type: string, access_type: string }>} data
+ * @param {Partial<{ title: string, description: string|null, type: string, access_type: string, video_url: string|null }>} data
  */
 async function updateMaterial(id, data) {
   const fields = MATERIAL_EDITABLE_FIELDS.filter((field) => Object.prototype.hasOwnProperty.call(data, field));
   if (!fields.length) throw new ApiError(400, 'No editable material fields provided');
+
+  if (fields.includes('video_url') && !data.video_url) {
+    const [[current]] = await pool.execute('SELECT attachment_id FROM materials WHERE id = ?', [id]);
+    if (!current) throw new ApiError(404, 'Material not found');
+    if (!current.attachment_id) throw new ApiError(400, MATERIAL_CONTENT_REQUIRED);
+  }
 
   const [result] = await pool.execute(
     `UPDATE materials SET ${fields.map((field) => `\`${field}\` = ?`).join(', ')} WHERE id = ?`,
@@ -293,24 +316,33 @@ async function updateMaterial(id, data) {
 
 /** @param {number} id */
 async function getMaterialFile(id) {
-  const [[row]] = await pool.execute('SELECT a.* FROM materials m JOIN attachments a ON a.id = m.attachment_id WHERE m.id = ?', [id]);
+  const [[row]] = await pool.execute(
+    'SELECT m.attachment_id, a.* FROM materials m LEFT JOIN attachments a ON a.id = m.attachment_id WHERE m.id = ?',
+    [id]
+  );
   if (!row) throw new ApiError(404, 'Material not found');
+  if (!row.attachment_id || !row.object_key) throw new ApiError(404, 'Material has no file');
   return row;
 }
 
 /**
  * Deletes a material. Its attachment is removed too unless another material
- * shares it; attachments used by questions block the delete.
+ * shares it; attachments used by questions block the delete. A video-only
+ * material has no attachment to clean up.
  *
  * @param {number} id
  */
 async function deleteMaterial(id) {
   await withTransaction(async (connection) => {
     const [[row]] = await connection.execute(
-      'SELECT m.attachment_id, a.object_key FROM materials m JOIN attachments a ON a.id = m.attachment_id WHERE m.id = ? FOR UPDATE',
+      'SELECT m.attachment_id, a.object_key FROM materials m LEFT JOIN attachments a ON a.id = m.attachment_id WHERE m.id = ? FOR UPDATE',
       [id]
     );
     if (!row) throw new ApiError(404, 'Material not found');
+    if (!row.attachment_id) {
+      await connection.execute('DELETE FROM materials WHERE id = ?', [id]);
+      return;
+    }
 
     const [[refs]] = await connection.execute(
       `SELECT (SELECT COUNT(*) FROM questions WHERE image_attachment_id = ?)

@@ -6,6 +6,7 @@ const storage = require('./fileStorageService');
 const ApiError = require('../utils/ApiError');
 const { toPageArgs, toPageResult } = require('../utils/pagination');
 const { withTransaction } = require('../utils/transaction');
+const { toVideo } = require('../utils/youtube');
 
 /** @typedef {'LATIHAN'|'TRYOUT'} AssessmentType */
 /** @typedef {'FREE'|'PREMIUM'} AccessType */
@@ -356,26 +357,28 @@ async function listMaterials(query) {
  */
 async function materialDetail(userId, id) {
   const [[row]] = await pool.execute(
-    `SELECT m.id, m.title, m.description, m.type, m.access_type, m.is_released, m.created_at, m.updated_at,
+    `SELECT m.id, m.title, m.description, m.type, m.access_type, m.is_released, m.created_at, m.updated_at, m.video_url,
        a.id AS attachment_id, a.original_name, a.mime_type, a.file_size, a.object_key, a.created_at AS file_created_at
-     FROM materials m JOIN attachments a ON a.id = m.attachment_id
+     FROM materials m LEFT JOIN attachments a ON a.id = m.attachment_id
      WHERE m.id = ?`,
     [id]
   );
   if (!row || !row.is_released) throw new ApiError(404, 'Material not found');
+  // Same Premium gate for the PDF and the video: nothing is returned on 403.
   await checkAccess(pool, userId, row.access_type);
 
-  const { attachment_id, original_name, mime_type, file_size, object_key, file_created_at, ...material } = row;
+  const { attachment_id, original_name, mime_type, file_size, object_key, file_created_at, video_url, ...material } = row;
   return {
     ...material,
-    file: {
+    file: attachment_id ? {
       id: attachment_id,
       original_filename: original_name,
       mime_type,
       size: file_size,
       created_at: file_created_at,
       url: await signedUrl(object_key)
-    }
+    } : null,
+    video: toVideo(video_url)
   };
 }
 

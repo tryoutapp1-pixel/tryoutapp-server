@@ -4,6 +4,16 @@ Configure `PREMIUM_PRICE=300000`, `PREMIUM_DURATION_DAYS=365`, `MIDTRANS_SERVER_
 
 Apply `database/migrations/005_material_type.sql` once. It adds the required `materials.type` column (`TWK`, `TIU`, `TKP`) and sets existing rows to `TWK`; correct them with `PATCH /api/admin/materials/:id`.
 
+Apply `database/migrations/006_material_video_url.sql` once. It adds `materials.video_url` and makes `materials.attachment_id` optional, so a material can hold a PDF, a YouTube video, or both.
+
+## Material videos
+
+- Admin sends `video_url` on `POST /api/admin/materials` (multipart field) or `PATCH /api/admin/materials/:id` (JSON). `null` or `""` clears it.
+- Accepted links: `youtube.com/watch?v=ID`, `youtu.be/ID`, `/embed/ID`, `/shorts/ID`, `/live/ID` on `youtube.com`, `m.youtube.com`, `music.youtube.com`, or `youtube-nocookie.com`. Anything else returns 400. The stored value is always `https://www.youtube.com/watch?v=ID`.
+- A material needs a PDF, a link, or both. Creating one without either, or clearing the link of a material that has no PDF, returns 400.
+- Detail responses (admin and user) return `file` (null for a video-only material) and `video: { video_id, url, embed_url } | null`. `embed_url` uses `https://www.youtube-nocookie.com/embed/ID`.
+- Premium rules are the same as for the PDF: a Free user opening a PREMIUM material gets 403 and no video data. YouTube links cannot be made private by this app; anyone who has the link can open it on YouTube.
+
 In Midtrans Dashboard, set the notification URL to `POST https://<api-host>/api/payments/midtrans/notification`. Webhooks do not use user JWT. The backend validates SHA-512 signature and gross amount against the local transaction snapshot. Settlement or capture with fraud status `accept` activates Premium atomically. Repeated success notifications do not extend subscription twice. Renewal extends from the current expiry date.
 
 ## Access token lifetime
@@ -52,8 +62,8 @@ Admin endpoints added for these notes (Bearer JWT with role ADMIN):
 | GET | `/api/admin/feedback` | Feedback list, newest first. Filters: `assessment_id`, `assessment_type` (`LATIHAN`/`TRYOUT`), `rating` (1-5), `difficulty`. Sort: `sort_by` = `created_at`/`rating`/`difficulty` (EASY < MEDIUM < HARD). Returns `items`, `pagination`, and `summary { total, average_rating }` |
 | GET | `/api/admin/materials` | Material list, newest first. Filters: `type` (`TWK`/`TIU`/`TKP`), `access_type` (`FREE`/`PREMIUM`), `status` (`RELEASED`/`UNRELEASED`), `q` (title contains, max 100 chars). Sort: `sort_by` = `title`/`type`/`access_type`/`status`/`created_at` |
 | GET | `/api/admin/assessments` | Assessment list, newest first. Filters: `type` (`LATIHAN`/`TRYOUT`), `access_type`, `status` (`RELEASED`/`UNRELEASED`), `q` (title contains, max 100 chars). Sort: `sort_by` = `title`/`question_count`/`created_at` |
-| POST | `/api/admin/materials` | Multipart upload; `type` (`TWK`/`TIU`/`TKP`) is now required |
-| PATCH | `/api/admin/materials/:id` | Update `title`, `description`, `type`, `access_type` |
+| POST | `/api/admin/materials` | Multipart upload; `type` (`TWK`/`TIU`/`TKP`) is required; `file` (PDF) and `video_url` are optional but at least one is required |
+| PATCH | `/api/admin/materials/:id` | Update `title`, `description`, `type`, `access_type`, `video_url` |
 
 All three list endpoints accept `sort_dir` = `asc`/`desc` (default `desc`) and the usual `page`/`limit`. Every parameter is optional; unknown `sort_by`, `sort_dir`, or filter values return 400. `pagination.total` counts only rows that match the filters.
 
