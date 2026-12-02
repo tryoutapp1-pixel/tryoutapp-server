@@ -2,6 +2,7 @@ const pool = require('../config/database');
 const ApiError = require('../utils/ApiError');
 const fileStorage = require('./fileStorageService');
 const { toPageArgs, toPageResult } = require('../utils/pagination');
+const { buildOrderBy, toLikePattern, toWhere } = require('../utils/listQuery');
 const { withTransaction } = require('../utils/transaction');
 
 /** @typedef {import('mysql2/promise').Pool | import('mysql2/promise').PoolConnection} Executor */
@@ -68,9 +69,44 @@ async function validateAttachments(executor, attachmentIds, imageIds) {
   }
 }
 
-/** @param {{ page?: number, limit?: number }} query */
+/** Public sort key -> SQL expression. `question_count` is the select alias. */
+const ASSESSMENT_SORT_COLUMNS = {
+  title: 'a.title',
+  question_count: 'question_count',
+  created_at: 'a.created_at'
+};
+
+/**
+ * Lists assessments, newest first unless `sort_by`/`sort_dir` say otherwise.
+ * `pagination.total` counts only the rows that match the filters.
+ *
+ * @param {{ page?: number, limit?: number, type?: 'LATIHAN'|'TRYOUT', access_type?: 'FREE'|'PREMIUM',
+ *   status?: 'RELEASED'|'UNRELEASED', q?: string, sort_by?: string, sort_dir?: 'asc'|'desc' }} query
+ */
 async function listAssessments(query) {
   const { page, limit, offset } = toPageArgs(query);
+  const conditions = [];
+  const params = [];
+  if (query.type) {
+    conditions.push('a.type = ?');
+    params.push(query.type);
+  }
+  if (query.access_type) {
+    conditions.push('a.access_type = ?');
+    params.push(query.access_type);
+  }
+  if (query.status === 'RELEASED' || query.status === 'UNRELEASED') {
+    conditions.push('a.is_released = ?');
+    params.push(query.status === 'RELEASED' ? 1 : 0);
+  }
+  const search = toLikePattern(query.q);
+  if (search) {
+    conditions.push('a.title LIKE ?');
+    params.push(search);
+  }
+  const where = toWhere(conditions);
+  const orderBy = buildOrderBy(query, ASSESSMENT_SORT_COLUMNS, { by: 'created_at', dir: 'desc', tiebreaker: 'a.id' });
+
   const [items] = await pool.execute(
     `SELECT a.id, a.type, a.title, a.description, a.access_type, a.duration_minutes,
        a.passing_score_twk, a.passing_score_tiu, a.passing_score_tkp, a.is_released,
@@ -78,8 +114,9 @@ async function listAssessments(query) {
      FROM assessments a
      LEFT JOIN question_packages qp ON qp.assessment_id = a.id
      LEFT JOIN questions q ON q.question_package_id = qp.id
-     GROUP BY a.id, qp.id ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?`, [limit, offset]);
-  const [[{ total }]] = await pool.execute('SELECT COUNT(*) AS total FROM assessments');
+     ${where}
+     GROUP BY a.id, qp.id ${orderBy} LIMIT ? OFFSET ?`, [...params, limit, offset]);
+  const [[{ total }]] = await pool.execute(`SELECT COUNT(*) AS total FROM assessments a ${where}`, params);
   return toPageResult(items, page, limit, total);
 }
 

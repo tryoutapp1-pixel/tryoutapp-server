@@ -8,7 +8,8 @@ const { updateProfile } = require('../validators/userValidators');
 const v = require('../validators/userApiValidators');
 
 // Every USER-domain route requires an authenticated USER whose account is ACTIVE.
-// requireActiveStatus blocks suspended accounts immediately (JWTs have no expiry).
+// requireActiveStatus blocks suspended accounts immediately, without waiting
+// for the (auto-renewed) JWT to expire.
 const userAuth = [authenticateToken, authorizeRoles('USER'), requireActiveStatus];
 
 router.get('/me', authenticateToken, requireActiveStatus, asyncHandler(profile.getMe));

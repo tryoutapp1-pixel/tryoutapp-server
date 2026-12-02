@@ -1,4 +1,5 @@
 const { body, param, query } = require('express-validator');
+const { parseYoutube } = require('../utils/youtube');
 
 const MAX_SAFE_ID = Number.MAX_SAFE_INTEGER;
 const MAX_SCORE = 99999999.99;
@@ -29,6 +30,17 @@ const pagination = [
   query('limit').optional().isInt({ min: 1, max: 100 }).toInt()
 ];
 
+const RELEASE_STATUSES = ['RELEASED', 'UNRELEASED'];
+const MAX_SEARCH_LENGTH = 100;
+
+/** @param {string[]} keys - Sortable columns accepted by the list endpoint */
+const sorting = (keys) => [
+  query('sort_by').optional().isIn(keys).withMessage(`sort_by must be one of: ${keys.join(', ')}`),
+  query('sort_dir').optional().isIn(['asc', 'desc']).withMessage('sort_dir must be asc or desc')
+];
+const titleSearch = query('q').optional().isString().isLength({ max: MAX_SEARCH_LENGTH })
+  .withMessage(`q must be at most ${MAX_SEARCH_LENGTH} characters`);
+
 const ASSESSMENT_FIELDS = ['title', 'description', 'type', 'access_type', 'duration_minutes', 'passing_score_twk', 'passing_score_tiu', 'passing_score_tkp'];
 const assessmentCreate = [
   body('title').isString().trim().notEmpty().isLength({ max: 255 }),
@@ -53,16 +65,43 @@ const assessmentUpdate = [
   body().custom(hasAnyField(ASSESSMENT_FIELDS)).withMessage('At least one editable field is required')
 ];
 const assessmentId = [idParam()];
-const assessmentList = pagination;
+const assessmentList = [
+  ...pagination,
+  query('type').optional().isIn(ASSESSMENT_TYPES),
+  query('access_type').optional().isIn(ACCESS_TYPES),
+  query('status').optional().isIn(RELEASE_STATUSES),
+  titleSearch,
+  ...sorting(['title', 'question_count', 'created_at'])
+];
 const userList = pagination;
 const contentId = [idParam()];
 
-const materialList = pagination;
+const materialList = [
+  ...pagination,
+  query('type').optional().isIn(QUESTION_TYPES),
+  query('access_type').optional().isIn(ACCESS_TYPES),
+  query('status').optional().isIn(RELEASE_STATUSES),
+  titleSearch,
+  ...sorting(['title', 'type', 'access_type', 'status', 'created_at'])
+];
+/**
+ * Optional YouTube link. An empty string or null clears it; any other value
+ * must be a YouTube video link and is rewritten to the canonical watch URL.
+ * @param {string} field
+ */
+const optionalYoutubeUrl = (field) => body(field)
+  .optional({ nullable: true })
+  .isString().withMessage(`${field} must be a string`).bail()
+  .custom((value) => value.trim() === '' || parseYoutube(value) !== null)
+  .withMessage(`${field} must be a valid YouTube video link`).bail()
+  .customSanitizer((value) => (value.trim() === '' ? null : parseYoutube(value).url));
+
 const materialCreate = [
   body('title').isString().trim().notEmpty().isLength({ max: 255 }),
   optionalText('description'),
   body('type').isIn(QUESTION_TYPES).withMessage('type must be TWK, TIU, or TKP'),
-  body('access_type').optional().isIn(ACCESS_TYPES)
+  body('access_type').optional().isIn(ACCESS_TYPES),
+  optionalYoutubeUrl('video_url')
 ];
 const materialUpdate = [
   idParam(),
@@ -70,7 +109,8 @@ const materialUpdate = [
   optionalText('description'),
   body('type').optional().isIn(QUESTION_TYPES).withMessage('type must be TWK, TIU, or TKP'),
   body('access_type').optional().isIn(ACCESS_TYPES),
-  body().custom(hasAnyField(['title', 'description', 'type', 'access_type'])).withMessage('At least one editable field is required')
+  optionalYoutubeUrl('video_url'),
+  body().custom(hasAnyField(['title', 'description', 'type', 'access_type', 'video_url'])).withMessage('At least one editable field is required')
 ];
 const materialRelease = [idParam()];
 
@@ -79,7 +119,8 @@ const feedbackList = [
   query('assessment_id').optional().isInt({ min: 1, max: MAX_SAFE_ID }).toInt(),
   query('assessment_type').optional().isIn(ASSESSMENT_TYPES),
   query('rating').optional().isInt({ min: 1, max: 5 }).toInt(),
-  query('difficulty').optional().isIn(['EASY', 'MEDIUM', 'HARD'])
+  query('difficulty').optional().isIn(['EASY', 'MEDIUM', 'HARD']),
+  ...sorting(['created_at', 'rating', 'difficulty'])
 ];
 
 const questionPackageCreate = [
