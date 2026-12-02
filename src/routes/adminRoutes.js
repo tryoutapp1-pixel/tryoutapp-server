@@ -23,7 +23,8 @@ router.delete('/images/:id', validators.contentId, validateRequest, asyncHandler
 
 // Materials
 router.get('/materials', validators.materialList, validateRequest, asyncHandler(controller.listMaterials));
-router.post('/materials', singleFile('file', env.maxMaterialSize), validators.materialCreate, validateRequest, asyncHandler(controller.createMaterial));
+// The PDF is optional when a YouTube link is given; the service requires one of the two.
+router.post('/materials', singleFile('file', env.maxMaterialSize, { optional: true }), validators.materialCreate, validateRequest, asyncHandler(controller.createMaterial));
 router.get('/materials/:id/file', validators.contentId, validateRequest, asyncHandler(controller.getMaterialFile));
 router.get('/materials/:id', validators.contentId, validateRequest, asyncHandler(controller.getMaterial));
 router.patch('/materials/:id', validators.materialUpdate, validateRequest, asyncHandler(controller.updateMaterial));

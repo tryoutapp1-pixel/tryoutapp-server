@@ -4,6 +4,25 @@ for (const key of required) {
   if (!process.env[key]) throw new Error(`Missing required environment variable: ${key}`);
 }
 
+/**
+ * @param {string|undefined} value
+ * @param {string} fallback
+ * @returns {string|number} A time span string, or seconds
+ */
+function parseExpiresIn(value, fallback) {
+  const raw = (value || '').trim();
+  if (!raw) return fallback;
+  if (/^\d+$/.test(raw)) {
+    const seconds = Number(raw);
+    if (seconds <= 0) throw new Error('JWT_EXPIRES_IN must be greater than 0');
+    return seconds;
+  }
+  if (!/^\d+\s*(ms|s|m|h|d|w|y)$/i.test(raw) && !/^\d+\s*(seconds?|minutes?|hours?|days?|weeks?|years?)$/i.test(raw)) {
+    throw new Error('JWT_EXPIRES_IN must look like "7d", "12h", "30m", or a number of seconds');
+  }
+  return raw;
+}
+
 const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 3000),
@@ -15,6 +34,10 @@ const env = {
     password: process.env.DB_PASSWORD || ''
   },
   jwtSecret: process.env.JWT_SECRET,
+  // Access token lifetime: a time span such as "7d" or "12h", or plain seconds.
+  // jsonwebtoken reads a unitless *string* as milliseconds, so digits-only
+  // values are converted to a number (seconds) here.
+  jwtExpiresIn: parseExpiresIn(process.env.JWT_EXPIRES_IN, '7d'),
   r2: {
     accountId: process.env.R2_ACCOUNT_ID,
     accessKeyId: process.env.R2_ACCESS_KEY_ID,
