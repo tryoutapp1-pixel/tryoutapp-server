@@ -103,6 +103,7 @@ const materialCreate = [
   body('access_type').optional().isIn(ACCESS_TYPES),
   optionalYoutubeUrl('video_url')
 ];
+const MATERIAL_UPDATE_FIELDS = ['title', 'description', 'type', 'access_type', 'video_url', 'remove_file'];
 const materialUpdate = [
   idParam(),
   body('title').optional().isString().trim().notEmpty().isLength({ max: 255 }),
@@ -110,7 +111,14 @@ const materialUpdate = [
   body('type').optional().isIn(QUESTION_TYPES).withMessage('type must be TWK, TIU, or TKP'),
   body('access_type').optional().isIn(ACCESS_TYPES),
   optionalYoutubeUrl('video_url'),
-  body().custom(hasAnyField(['title', 'description', 'type', 'access_type', 'video_url'])).withMessage('At least one editable field is required')
+  // Multipart cannot carry null, so an empty description from a form clears it.
+  body('description').optional().customSanitizer((value) => (value === '' ? null : value)),
+  // Multipart sends "true"/"false"; JSON sends booleans. Both end up as booleans.
+  body('remove_file').optional().isBoolean().withMessage('remove_file must be true or false').bail().toBoolean(true),
+  body().custom((value, { req }) => Boolean(req.file) || hasAnyField(MATERIAL_UPDATE_FIELDS)(value || {}))
+    .withMessage('At least one editable field or a file is required'),
+  body().custom((value, { req }) => !(req.file && value && value.remove_file === true))
+    .withMessage('Send either a new file or remove_file, not both')
 ];
 const materialRelease = [idParam()];
 
