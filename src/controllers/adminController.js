@@ -135,7 +135,7 @@ async function getMaterial(req, res) {
 
 /** @param {Request} req @param {Response} res */
 async function updateMaterial(req, res) {
-  const data = await content.updateMaterial(req.params.id, req.body);
+  const data = await content.updateMaterial(req.params.id, req.body, req.file);
   res.json({ success: true, message: 'Material updated successfully', data });
 }
 
