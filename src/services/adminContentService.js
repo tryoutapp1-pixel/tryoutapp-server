@@ -290,27 +290,70 @@ async function createMaterial(data, file) {
 }
 
 /**
- * Updates material metadata and the YouTube link. The file itself cannot be
- * replaced here. Clearing the link is refused when the material has no PDF.
+ * Removes a just-created material attachment (R2 object and metadata row)
+ * after the material write that should have used it failed.
+ *
+ * @param {Record<string, any>} attachment - attachments row
+ * @param {string} context - For log context only
+ */
+async function discardMaterialAttachment(attachment, context) {
+  try {
+    await storage.remove(attachment.object_key, 'material');
+  } catch (cleanupError) {
+    logCleanupFailure(attachment.object_key, context, cleanupError);
+  }
+  await pool.execute('DELETE FROM attachments WHERE id = ?', [attachment.id]);
+}
+
+/**
+ * Updates material metadata, the YouTube link, and the PDF.
+ *
+ * - `file` replaces the PDF. `remove_file: true` detaches it. Sending both is refused.
+ * - The previous attachment is left in place (storage and `attachments` row);
+ *   only `materials.attachment_id` changes.
+ * - After the update the material must still have a PDF, a YouTube link, or both.
  *
  * @param {number} id
- * @param {Partial<{ title: string, description: string|null, type: string, access_type: string, video_url: string|null }>} data
+ * @param {Partial<{ title: string, description: string|null, type: string, access_type: string, video_url: string|null, remove_file: boolean }>} data
+ * @param {Express.Multer.File} [file] - Optional replacement PDF
  */
-async function updateMaterial(id, data) {
+async function updateMaterial(id, data, file) {
   const fields = MATERIAL_EDITABLE_FIELDS.filter((field) => Object.prototype.hasOwnProperty.call(data, field));
-  if (!fields.length) throw new ApiError(400, 'No editable material fields provided');
+  const removeFile = data.remove_file === true;
+  if (!fields.length && !file && !removeFile) throw new ApiError(400, 'No editable material fields provided');
+  if (file && removeFile) throw new ApiError(400, 'Send either a new file or remove_file, not both');
 
-  if (fields.includes('video_url') && !data.video_url) {
-    const [[current]] = await pool.execute('SELECT attachment_id FROM materials WHERE id = ?', [id]);
+  const clearsVideo = fields.includes('video_url') && !data.video_url;
+  if (file || removeFile || clearsVideo) {
+    const [[current]] = await pool.execute('SELECT attachment_id, video_url FROM materials WHERE id = ?', [id]);
     if (!current) throw new ApiError(404, 'Material not found');
-    if (!current.attachment_id) throw new ApiError(400, MATERIAL_CONTENT_REQUIRED);
+    const hasFile = file ? true : removeFile ? false : Boolean(current.attachment_id);
+    const hasVideo = fields.includes('video_url') ? Boolean(data.video_url) : Boolean(current.video_url);
+    if (!hasFile && !hasVideo) throw new ApiError(400, MATERIAL_CONTENT_REQUIRED);
   }
 
-  const [result] = await pool.execute(
-    `UPDATE materials SET ${fields.map((field) => `\`${field}\` = ?`).join(', ')} WHERE id = ?`,
-    [...fields.map((field) => data[field] ?? null), id]
-  );
-  if (!result.affectedRows) throw new ApiError(404, 'Material not found');
+  const attachment = file ? await createAttachment(file, 'material') : null;
+  const columns = [...fields];
+  const values = fields.map((field) => data[field] ?? null);
+  if (attachment || removeFile) {
+    columns.push('attachment_id');
+    values.push(attachment ? attachment.id : null);
+  }
+
+  let result;
+  try {
+    [result] = await pool.execute(
+      `UPDATE materials SET ${columns.map((column) => `\`${column}\` = ?`).join(', ')} WHERE id = ?`,
+      [...values, id]
+    );
+  } catch (error) {
+    if (attachment) await discardMaterialAttachment(attachment, 'material update failure');
+    throw error;
+  }
+  if (!result.affectedRows) {
+    if (attachment) await discardMaterialAttachment(attachment, 'material update on missing row');
+    throw new ApiError(404, 'Material not found');
+  }
   return getMaterial(id);
 }
 

@@ -27,7 +27,8 @@ router.get('/materials', validators.materialList, validateRequest, asyncHandler(
 router.post('/materials', singleFile('file', env.maxMaterialSize, { optional: true }), validators.materialCreate, validateRequest, asyncHandler(controller.createMaterial));
 router.get('/materials/:id/file', validators.contentId, validateRequest, asyncHandler(controller.getMaterialFile));
 router.get('/materials/:id', validators.contentId, validateRequest, asyncHandler(controller.getMaterial));
-router.patch('/materials/:id', validators.materialUpdate, validateRequest, asyncHandler(controller.updateMaterial));
+// JSON or multipart. An optional `file` replaces the PDF; `remove_file=true` detaches it.
+router.patch('/materials/:id', singleFile('file', env.maxMaterialSize, { optional: true }), validators.materialUpdate, validateRequest, asyncHandler(controller.updateMaterial));
 router.delete('/materials/:id', validators.contentId, validateRequest, asyncHandler(controller.deleteMaterial));
 router.patch('/materials/:id/release', validators.materialRelease, validateRequest, asyncHandler(controller.setMaterialRelease));
 router.patch('/materials/:id/unrelease', validators.materialRelease, validateRequest, asyncHandler(controller.setMaterialUnrelease));
